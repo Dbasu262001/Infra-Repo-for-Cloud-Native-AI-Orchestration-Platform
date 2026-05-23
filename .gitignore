@@ -1,0 +1,16 @@
+*.pem
+*.key
+*.crt
+*.ovpn
+*.log
+*.srl
+*.pfx
+*.csr
+.terraform*
+.vscode*
+networking.md
+*.tfvars
+docs/
+*a.md
+*up.md
+

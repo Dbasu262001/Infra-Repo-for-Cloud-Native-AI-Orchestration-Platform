@@ -1,0 +1,129 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-autoscaler
+  namespace: kube-system
+  labels:
+    k8s-addon: cluster-autoscaler.addons.k8s.io
+    k8s-app: cluster-autoscaler
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cluster-autoscaler
+  labels:
+    k8s-addon: cluster-autoscaler.addons.k8s.io
+    k8s-app: cluster-autoscaler
+rules:
+  - apiGroups: [""]
+    resources: ["events","endpoints"]
+    verbs: ["create","patch"]
+  - apiGroups: [""]
+    resources: ["pods","services","replicationcontrollers","persistentvolumeclaims","persistentvolumes"]
+    verbs: ["watch","list","get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["watch","list","get","update"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["watch","list","get"]
+  - apiGroups: ["extensions","apps"]
+    resources: ["replicasets","daemonsets","statefulsets"]
+    verbs: ["watch","list","get"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["watch","list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses","csinodes","csidrivers","csistoragecapacities"]
+    verbs: ["watch","list","get"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["watch","list","get"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["cluster-autoscaler"]
+    verbs: ["get","update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cluster-autoscaler
+  labels:
+    k8s-addon: cluster-autoscaler.addons.k8s.io
+    k8s-app: cluster-autoscaler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-autoscaler
+subjects:
+  - kind: ServiceAccount
+    name: cluster-autoscaler
+    namespace: kube-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-autoscaler
+  namespace: kube-system
+  labels:
+    app: cluster-autoscaler
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cluster-autoscaler
+  template:
+    metadata:
+      labels:
+        app: cluster-autoscaler
+    spec:
+      serviceAccountName: cluster-autoscaler
+      # system-cluster-critical ensures the autoscaler is never evicted by the
+      # kubelet under resource pressure. Without this, if the node runs low on
+      # memory, the autoscaler itself could be killed — preventing scale-out.
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      containers:
+        - image: registry.k8s.io/autoscaling/cluster-autoscaler:v1.30.0
+          name: cluster-autoscaler
+          resources:
+            requests:
+              cpu: 100m
+              memory: 300Mi
+            limits:
+              cpu: 200m
+              memory: 500Mi
+          command:
+            - ./cluster-autoscaler
+            - --v=4
+            - --stderrthreshold=info
+            - --cloud-provider=azure
+            - --nodes=2:5:${vmss_name}
+            - --scale-down-enabled=true
+            - --scale-down-unneeded-time=10m
+            - --scale-down-delay-after-add=5m
+            - --skip-nodes-with-system-pods=false
+          env:
+            - name: AZURE_SUBSCRIPTION_ID
+              value: "${subscription_id}"
+            - name: AZURE_TENANT_ID
+              value: "${tenant_id}"
+            - name: AZURE_RESOURCE_GROUP
+              value: "${resource_group}"
+            - name: AZURE_VMSS_NAME
+              value: "${vmss_name}"
+            - name: AZURE_USE_MANAGED_IDENTITY_EXTENSION
+              value: "true"
+            - name: AZURE_USER_ASSIGNED_IDENTITY_ID
+              value: "${autoscaler_client_id}"
+            - name: AZURE_NODE_RESOURCE_GROUP
+              value: "${resource_group}"
